@@ -4,10 +4,11 @@
 
 从任意 Docker / OCI Registry 搜索、选择镜像，服务端解析 manifest、逐层校验，再打包成 `docker load` 能直接吃的 tar，浏览器下载到本地。
 
-不需要本机安装 Docker，下载链路只走 Registry HTTP API。当前版本：`v1.00`。
+不需要本机安装 Docker，下载链路只走 Registry HTTP API。当前版本：`v1.01`。
 
 ## 功能
 
+- **登录验证**：首次访问设置管理员账号；未登录时所有 API、下载接口和应用页面都不可用。
 - **任意 Registry V2**：内置 Docker Hub、GHCR、Quay、GCR、MCR、registry.k8s.io、ECR Public、GitLab；也可以填自定义地址和内网 `http://` 仓库。
 - **搜索与直输**：Docker Hub / Quay 支持关键词搜索；其他仓库直接输入 `owner/repo` 或完整镜像地址。
 - **私有仓库认证**：用户名 + 密码 / PAT / GitHub、GitLab 等访问令牌，也支持直接填 Bearer Token。
@@ -27,7 +28,7 @@ python3 -m venv .venv
 .venv/bin/python run.py
 ```
 
-打开 <http://127.0.0.1:8765>。
+打开 <http://127.0.0.1:8765>，第一次会跳到 `/login`，先设置管理员账号，然后再登录。
 
 ```bash
 # 自定义监听地址和端口
@@ -37,27 +38,28 @@ python3 -m venv .venv
 .venv/bin/python run.py --reload
 ```
 
-默认只监听 `127.0.0.1`。如果要让局域网访问，先看下面的“安全”一节。
+默认只监听 `127.0.0.1`。如果要让局域网访问，先看下面的“登录与账号”和“安全”两节。
 
 ## Docker 镜像
 
 GitHub Actions 在推送 `v*` tag 时构建 `linux/amd64` / `linux/arm64` 多架构镜像，并推送到 GitHub Container Registry。
 
 ```bash
-docker pull ghcr.io/hhqyb/image-pier:v1.00
+docker pull ghcr.io/hhqyb/image-pier:v1.01
 
 docker run -d --name image-pier \
   -p 8765:8765 \
   -v image-pier-state:/app/state \
-  ghcr.io/hhqyb/image-pier:v1.00
+  ghcr.io/hhqyb/image-pier:v1.01
 ```
 
-打开 <http://127.0.0.1:8765>。状态目录挂载到命名卷 `image-pier-state`，代理设置会保留。
+打开 <http://127.0.0.1:8765>，第一次访问会进入管理员账号设置。状态目录挂载到命名卷 `image-pier-state`，管理员账号、会话密钥和代理设置都会保留。
 
 - 容器内应用以 UID `10001` 运行，监听 `0.0.0.0:8765`。
 - Docker 容器里访问宿主机代理：macOS / Windows 用 `http://host.docker.internal:7890`；Linux 用宿主机局域网地址或 `--network host`。也可以启动后在页面右上角配置代理。
-- 本地构建：`docker build -t image-pier:v1.00 .`
-- Compose：`docker compose up -d`；加 `--build` 强制本地构建。
+- 本地构建：`docker build -t image-pier:v1.01 .`
+- Compose：`docker compose up -d`；加 `--build` 强制本地构建。Compose 支持通过 `IMAGE_PIER_PASSWORD` 等环境变量注入账号。
+- 注意：`v1.00` 镜像是加入登录验证之前的版本，公网使用请用 `v1.01` 或更新版本。
 
 ```bash
 # 代理示例（macOS / Windows Docker Desktop）
@@ -65,8 +67,48 @@ docker run -d --name image-pier \
   -p 8765:8765 \
   -v image-pier-state:/app/state \
   -e HTTPS_PROXY=http://host.docker.internal:7890 \
-  ghcr.io/hhqyb/image-pier:v1.00
+  ghcr.io/hhqyb/image-pier:v1.01
 ```
+
+## 登录与账号
+
+首次访问 `/login` 会显示“首次运行：设置管理员”表单。设置完成后该接口返回 409，不能再重复初始化。
+
+- 账号密码只以 **PBKDF2-HMAC-SHA256** 哈希形式保存在 `state/auth.json`（目录 700，文件 600），不保存明文。
+- 登录成功后写入签名会话 Cookie：`HttpOnly`、`SameSite=Lax`、默认 7 天；会话密钥保存在 `state/session-secret`。
+- 未登录时：`/` 跳转到 `/login`，所有 `/api/*`（除健康检查和认证接口）返回 401，静态应用 JS 也受保护。
+- 同一 IP 连续失败 8 次后限速 60 秒；登录接口返回 429 和 `Retry-After`。
+- 退出登录会清除 Cookie 并回到 `/login`。
+- 忘记密码：删除 `state/auth.json` 和 `state/session-secret`，重启服务后重新初始化；如果使用环境变量账号，改环境变量即可。
+
+也可以用环境变量直接指定管理员，跳过首次设置：
+
+```bash
+IMAGE_PIER_USERNAME=admin \
+IMAGE_PIER_PASSWORD='use-a-strong-password' \
+.venv/bin/python run.py
+```
+
+| 环境变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `IMAGE_PIER_USERNAME` | `admin` | 管理员用户名；只有设置了密码时才生效 |
+| `IMAGE_PIER_PASSWORD` | 空 | 管理员密码，至少 8 位；设置后禁用首次设置，并覆盖 `state/auth.json` |
+| `IMAGE_PIER_SESSION_TTL` | `604800` | 会话有效期秒数，范围 300–2592000 |
+| `IMAGE_PIER_SESSION_SECRET` | 自动生成 | 固定会话签名密钥，多实例部署时可以共用 |
+| `IMAGE_PIER_COOKIE_SECURE` | `0` | 通过 HTTPS 暴露时设为 `1`，Cookie 加 `Secure` |
+
+Docker 里可以通过 state 卷持久化账号，也可以这样直接注入：
+
+```bash
+docker run -d --name image-pier \
+  -p 8765:8765 \
+  -v image-pier-state:/app/state \
+  -e IMAGE_PIER_USERNAME=admin \
+  -e IMAGE_PIER_PASSWORD='use-a-strong-password' \
+  ghcr.io/hhqyb/image-pier:v1.01
+```
+
+**首次设置接口在配置完成前是开放的**。如果要在公网暴露，先在本机完成初始化，或者直接用 `IMAGE_PIER_PASSWORD` 环境变量启动，再开放端口。
 
 ## 使用
 
@@ -192,28 +234,53 @@ layer-001/layer.tar
 如果不通过界面，也可以直接调接口：
 
 ```text
-GET    /api/health
+GET    /api/health                  # 公开，供容器健康检查
+GET    /api/auth/status             # 公开，返回登录/首次设置状态
+POST   /api/auth/login              {username, password}
+POST   /api/auth/setup              {username, password}
+POST   /api/auth/logout
 GET    /api/registries
-POST   /api/search              {registry, query, page, auth?}
-POST   /api/tags                {registry, repo, page, auth?}
-POST   /api/downloads           {registry, repo, reference, platform, auth?}
+POST   /api/search                  {registry, query, page, auth?}
+POST   /api/tags                    {registry, repo, page, auth?}
+POST   /api/downloads               {registry, repo, reference, platform, auth?}
 GET    /api/downloads/{id}
 GET    /api/downloads/{id}/file
 DELETE /api/downloads/{id}
 GET    /api/settings
-PUT    /api/settings            {proxy_url, no_proxy}
-POST   /api/settings/test       {proxy_url, no_proxy}
+PUT    /api/settings                {proxy_url, no_proxy}
+POST   /api/settings/test           {proxy_url, no_proxy}
 ```
 
-`auth` 结构：`{"username": "...", "password": "...", "token": "..."}`。`token` 优先级最高，作为 Bearer Token 使用；GitHub / GitLab 这类用 PAT 的仓库通常填用户名 + PAT 作为密码。
+除 `/api/health` 和 `/api/auth/*` 外，所有接口都需要登录会话 Cookie。命令行调用可以先登录：
+
+```bash
+# 首次设置（未初始化时）
+curl -c cookies.txt -X POST http://127.0.0.1:8765/api/auth/setup \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"admin","password":"use-a-strong-password"}'
+
+# 登录
+curl -c cookies.txt -X POST http://127.0.0.1:8765/api/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"admin","password":"use-a-strong-password"}'
+
+# 之后请求带上 Cookie
+curl -b cookies.txt http://127.0.0.1:8765/api/settings
+```
+
+镜像仓库凭据的 `auth` 结构是 `{"username": "...", "password": "...", "token": "..."}`，和登录账号不是一回事。`token` 优先级最高，作为 Bearer Token 使用；GitHub / GitLab 这类用 PAT 的仓库通常填用户名 + PAT 作为密码。
 
 ## 安全
 
-- 默认只监听 `127.0.0.1`，没有内置登录。**不要把服务直接暴露到公网**；需要远程访问时放在反向代理和认证后面。
+- 现在有内置登录，但默认只监听 `127.0.0.1`；要暴露到公网，仍然建议放在 HTTPS 反向代理后面，并设置 `IMAGE_PIER_COOKIE_SECURE=1`。
+- 首次设置接口在账号创建前是开放的；先在本机初始化，或直接用 `IMAGE_PIER_PASSWORD` 环境变量启动，再开放端口。
+- 账号密码只保存 PBKDF2 哈希；会话是 HMAC 签名 Cookie，默认 7 天，退出登录只清 Cookie，不维护服务端会话表。
+- 登录失败按 IP 限速：连续 8 次失败后锁 60 秒；会话密钥文件 `state/session-secret` 丢失后所有旧会话失效。
+- 通过环境变量改密码会改变会话版本，旧 Cookie 自动失效；通过界面改密码暂未提供，删除 `state/auth.json` 后重启重新初始化。
 - “任意 Registry”意味着服务能访问你指定的任意地址（包括内网）。这是功能，也是 SSRF 风险；只给可信用户使用。
 - Registry 凭据只存在于内存中的下载任务/请求里，不写入磁盘，不记录日志。
-- 代理地址可能包含用户名密码，会存到 `state/settings.json`（600），并会返回给本机界面显示。不要在不可信环境暴露服务。
-- 下载链接是随机 ID，但在有效期内知道链接即可下载；默认保留 2 小时。
+- 代理地址可能包含用户名密码，会存到 `state/settings.json`（600），并会返回给本机界面显示。
+- 下载链接是随机 ID，但在有效期内知道链接即可下载；默认保留 2 小时。未登录无法访问下载接口。
 
 ## 开发与测试
 
@@ -230,12 +297,18 @@ image-pier/
 │   ├── registry.py   # 通用 Registry 客户端、搜索、tags、manifest
 │   ├── archive.py    # 层下载、解压、digest/diffID 校验、tar 打包
 │   ├── jobs.py       # 下载任务与进度
-│   └── proxy.py      # 代理路由、NO_PROXY、配置持久化
+│   ├── proxy.py      # 代理路由、NO_PROXY、配置持久化
+│   └── auth.py       # 管理员账号、PBKDF2、签名会话、登录限速
 ├── static/
 │   ├── index.html
+│   ├── login.html
 │   ├── styles.css
-│   └── app.js
+│   ├── app.js
+│   └── login.js
 ├── tests/
+│   ├── test_auth.py
+│   ├── test_proxy.py
+│   └── test_registry.py
 ├── .github/workflows/image.yml  # tag 触发多架构镜像构建
 ├── Dockerfile
 ├── docker-compose.yml
@@ -243,8 +316,14 @@ image-pier/
 └── requirements.txt
 ```
 
+## 版本
+
+- **v1.01**：新增登录验证、首次管理员设置、签名会话 Cookie、登录限速；所有 API 和下载接口默认需要登录，镜像同步发布到 GHCR。
+- **v1.00**：首个版本，支持任意 Registry、代理和 `docker load` tar 打包；**没有登录验证，公网不要使用**。
+
 ## 依赖说明
 
 - `fastapi` / `uvicorn`：HTTP 服务和静态页面
 - `httpx[socks]`：Registry API 客户端，含 SOCKS 代理支持
 - `zstandard`（仅 Python < 3.14）：解压 OCI zstd 层；Python 3.14+ 使用内置 `compression.zstd`
+- 登录认证使用标准库 `hashlib.pbkdf2_hmac`、`hmac`、`secrets`，没有额外依赖

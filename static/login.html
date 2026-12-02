@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <title>登录 · 镜像码头</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%2309141b'/%3E%3Cpath d='M6 11 16 6l10 5v10l-10 5L6 21z' fill='none' stroke='%23f2a93b' stroke-width='1.7'/%3E%3Cpath d='M6 11l10 5 10-5M16 16v10' fill='none' stroke='%23f2a93b' stroke-width='1.7'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body class="auth-page">
+  <main class="auth-shell">
+    <section class="auth-intro">
+      <a class="brand auth-brand" href="/login" aria-label="镜像码头">
+        <svg class="brand-mark" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <path d="M5 10.2 16 4.8l11 5.4v11.6L16 27.2 5 21.8z" stroke="currentColor" stroke-width="1.5"/>
+          <path d="M5 10.2 16 15.6l11-5.4M16 15.6v11.6" stroke="currentColor" stroke-width="1.5"/>
+          <path d="M11 13.2v5.8" stroke="currentColor" stroke-width="1.5"/>
+        </svg>
+        <span class="brand-text">
+          <strong>镜像码头</strong>
+          <small>IMAGE PIER</small>
+        </span>
+      </a>
+      <h1>码头<br>只对熟人开放。</h1>
+      <p>登录后才能搜索、解析和下载镜像。没有账号，API 和下载链接都碰不到。</p>
+      <dl class="auth-facts">
+        <div><dt>认证</dt><dd>管理员账号 · PBKDF2</dd></div>
+        <div><dt>会话</dt><dd>签名 HttpOnly Cookie</dd></div>
+        <div><dt>保护</dt><dd>所有 API 与下载接口</dd></div>
+      </dl>
+    </section>
+
+    <section class="auth-panel">
+      <div class="auth-panel-head">
+        <span class="auth-kicker" id="auth-kicker">访问控制</span>
+        <h2 id="auth-title">登录</h2>
+        <p id="auth-sub">输入管理员账号继续。</p>
+      </div>
+
+      <form id="auth-form" class="auth-form" novalidate>
+        <label class="auth-field" for="auth-username">
+          <span>用户名</span>
+          <input id="auth-username" name="username" autocomplete="username" spellcheck="false" maxlength="64" required>
+        </label>
+        <label class="auth-field" for="auth-password">
+          <span>密码</span>
+          <input id="auth-password" name="password" type="password" autocomplete="current-password" maxlength="256" required>
+        </label>
+        <label class="auth-field" id="confirm-field" for="auth-confirm" hidden>
+          <span>确认密码</span>
+          <input id="auth-confirm" name="confirm" type="password" autocomplete="new-password" maxlength="256">
+        </label>
+        <button type="submit" class="primary auth-submit" id="auth-submit" disabled>登录</button>
+      </form>
+
+      <p class="auth-error" id="auth-error" role="alert"></p>
+      <p class="auth-foot" id="auth-foot">首次运行会要求设置管理员账号。凭据只以哈希形式保存在本机 state/auth.json。</p>
+    </section>
+  </main>
+
+  <footer class="auth-footer">镜像码头 · 未授权访问会被拒绝</footer>
+  <script src="/static/login.js" defer></script>
+</body>
+</html>

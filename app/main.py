@@ -10,10 +10,18 @@ from pathlib import Path
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from . import __version__
+from .auth import (
+    COOKIE_NAME,
+    MIN_PASSWORD_LENGTH,
+    AuthConfigError,
+    AuthManager,
+    valid_username,
+)
 from .jobs import JobLimitError, JobManager, JobNotFoundError
 from .proxy import (
     NoProxyMatcher,
@@ -88,6 +96,16 @@ class SettingsIn(BaseModel):
     no_proxy: str | None = Field(default=None, max_length=2000)
 
 
+class AuthLoginIn(BaseModel):
+    username: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=256)
+
+
+class AuthSetupIn(BaseModel):
+    username: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=MIN_PASSWORD_LENGTH, max_length=256)
+
+
 def _strip_tag(value: str) -> str:
     term = value.strip()
     term = re.sub(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", "", term)
@@ -145,6 +163,7 @@ async def lifespan(app: FastAPI):
         http = create_http_client(ProxySettings(None, settings.no_proxy, settings.source, proxy_error))
 
     app.state.state_dir = state_dir
+    app.state.auth = AuthManager(state_dir)
     app.state.proxy_settings = settings
     app.state.proxy_error = proxy_error
     app.state.proxy_pending = False
@@ -188,6 +207,60 @@ def _settings_payload(request: Request) -> dict:
 
 app = FastAPI(title="镜像码头", docs_url=None, redoc_url=None, lifespan=lifespan)
 
+PUBLIC_PATHS = {
+    "/api/health",
+    "/api/auth/status",
+    "/api/auth/login",
+    "/api/auth/setup",
+    "/api/auth/logout",
+    "/login",
+    "/favicon.ico",
+    "/static/styles.css",
+    "/static/login.js",
+    "/static/login.html",
+}
+CONTENT_SECURITY_POLICY = (
+    "default-src 'self'; "
+    "img-src 'self' data:; "
+    "style-src 'self' 'unsafe-inline'; "
+    "script-src 'self'; "
+    "connect-src 'self'; "
+    "frame-ancestors 'none'; "
+    "base-uri 'self'; "
+    "form-action 'self'"
+)
+
+
+def _apply_security_headers(response: Response, path: str) -> None:
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    response.headers.setdefault(
+        "Permissions-Policy", "camera=(), microphone=(), geolocation=()"
+    )
+    response.headers.setdefault("Content-Security-Policy", CONTENT_SECURITY_POLICY)
+    if path.startswith("/api/") or path in ("/", "/login"):
+        response.headers.setdefault("Cache-Control", "no-store")
+
+
+@app.middleware("http")
+async def auth_middleware(request: Request, call_next):
+    path = request.url.path
+    if path in PUBLIC_PATHS:
+        response = await call_next(request)
+    else:
+        auth = request.app.state.auth
+        user = auth.verify_session(request.cookies.get(COOKIE_NAME))
+        if user:
+            request.state.user = user
+            response = await call_next(request)
+        elif path.startswith("/api/"):
+            response = JSONResponse(status_code=401, content={"detail": "请先登录"})
+        else:
+            response = RedirectResponse("/login", status_code=303)
+    _apply_security_headers(response, path)
+    return response
+
 
 @app.exception_handler(RegistryError)
 async def registry_error_handler(request: Request, exc: RegistryError):
@@ -213,7 +286,87 @@ async def http_error_handler(request: Request, exc: httpx.HTTPError):
 async def health():
     machine = platform_module.machine().lower()
     default_platform = "linux/arm64" if machine in ("arm64", "aarch64") else "linux/amd64"
-    return {"ok": True, "default_platform": default_platform}
+    return {"ok": True, "version": __version__, "default_platform": default_platform}
+
+
+@app.get("/api/auth/status")
+async def auth_status(request: Request):
+    auth = request.app.state.auth
+    user = auth.verify_session(request.cookies.get(COOKIE_NAME))
+    return {
+        "authenticated": bool(user),
+        "username": user,
+        "setup_required": auth.setup_required,
+        "error": None if user else auth.error,
+    }
+
+
+@app.post("/api/auth/login")
+async def auth_login(payload: AuthLoginIn, request: Request):
+    auth = request.app.state.auth
+    if auth.error:
+        raise HTTPException(status_code=503, detail=auth.error)
+    if auth.setup_required:
+        raise HTTPException(status_code=409, detail="请先完成管理员账号设置")
+
+    key = request.client.host if request.client and request.client.host else "unknown"
+    retry_after = auth.rate_limiter.retry_after(key)
+    if retry_after > 0:
+        raise HTTPException(
+            status_code=429,
+            detail=f"登录尝试过多，{retry_after} 秒后再试",
+            headers={"Retry-After": str(retry_after)},
+        )
+
+    username = payload.username.strip()
+    valid = await asyncio.to_thread(
+        auth.verify_credentials, username, payload.password
+    )
+    if not valid:
+        auth.rate_limiter.record_failure(key)
+        raise HTTPException(status_code=401, detail="用户名或密码错误")
+
+    auth.rate_limiter.reset(key)
+    token = auth.create_session(username)
+    response = JSONResponse({"ok": True, "username": auth.username})
+    auth.set_cookie(response, token)
+    return response
+
+
+@app.post("/api/auth/setup")
+async def auth_setup(payload: AuthSetupIn, request: Request):
+    auth = request.app.state.auth
+    if auth.error:
+        raise HTTPException(status_code=503, detail=auth.error)
+    if not auth.setup_required:
+        raise HTTPException(status_code=409, detail="管理员账号已经设置")
+
+    username = payload.username.strip()
+    if not valid_username(username):
+        raise HTTPException(status_code=422, detail="用户名不合法")
+    if len(payload.password) < MIN_PASSWORD_LENGTH:
+        raise HTTPException(
+            status_code=422, detail=f"密码至少需要 {MIN_PASSWORD_LENGTH} 位"
+        )
+
+    async with auth.setup_lock:
+        if not auth.setup_required:
+            raise HTTPException(status_code=409, detail="管理员账号已经设置")
+        try:
+            token = await asyncio.to_thread(auth.setup, username, payload.password)
+        except AuthConfigError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    response = JSONResponse({"ok": True, "username": username})
+    auth.set_cookie(response, token)
+    return response
+
+
+@app.post("/api/auth/logout")
+async def auth_logout(request: Request):
+    response = JSONResponse({"ok": True})
+    request.app.state.auth.clear_cookie(response)
+    return response
 
 
 @app.get("/api/registries")
@@ -425,6 +578,13 @@ async def download_file(job_id: str, request: Request):
         filename=job.filename or "image.tar",
         headers=headers,
     )
+
+
+@app.get("/login", include_in_schema=False)
+async def login_page(request: Request):
+    if request.app.state.auth.verify_session(request.cookies.get(COOKIE_NAME)):
+        return RedirectResponse("/", status_code=303)
+    return FileResponse(STATIC_DIR / "login.html")
 
 
 @app.get("/", include_in_schema=False)

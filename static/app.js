@@ -41,6 +41,8 @@ const els = {
   toast: $("toast"),
   serviceState: $("service-state"),
   proxyButton: $("proxy-button"),
+  currentUser: $("current-user"),
+  logoutButton: $("logout-button"),
   settingsDialog: $("settings-dialog"),
   settingsForm: $("settings-form"),
   settingsClose: $("settings-close"),
@@ -135,6 +137,11 @@ async function api(path, { method = "GET", body } = {}) {
     });
   } catch {
     throw new ApiError("无法连接本机服务，确认后端还在运行", 0);
+  }
+
+  if (response.status === 401) {
+    window.location.replace("/login");
+    throw new ApiError("登录已过期，请重新登录", 401);
   }
 
   const text = await response.text();
@@ -755,6 +762,36 @@ async function loadProxyState() {
   }
 }
 
+async function loadAuthStatus() {
+  try {
+    const data = await api("/api/auth/status");
+    if (!data.authenticated) {
+      window.location.replace("/login");
+      return false;
+    }
+    els.currentUser.textContent = data.username || "已登录";
+    els.currentUser.title = `当前用户：${data.username || "已登录"}`;
+    els.currentUser.hidden = false;
+    els.logoutButton.hidden = false;
+    return true;
+  } catch (error) {
+    if (error.status !== 401) {
+      toast(error.message || "读取登录状态失败");
+    }
+    return true;
+  }
+}
+
+async function logout() {
+  els.logoutButton.disabled = true;
+  try {
+    await fetch("/api/auth/logout", { method: "POST" });
+  } catch {
+    // 即使请求失败也回登录页，服务端会话会在过期后失效。
+  }
+  window.location.replace("/login");
+}
+
 function openAuth(focus = true) {
   els.authPanel.hidden = false;
   els.authToggle.setAttribute("aria-expanded", "true");
@@ -1213,6 +1250,7 @@ function bindEvents() {
   });
 
   els.proxyButton.addEventListener("click", openSettings);
+  els.logoutButton.addEventListener("click", logout);
   els.settingsClose.addEventListener("click", () => els.settingsDialog.close());
   els.settingsDialog.addEventListener("click", (event) => {
     if (event.target === els.settingsDialog) els.settingsDialog.close();
@@ -1249,6 +1287,8 @@ function bindEvents() {
 
 async function init() {
   bindEvents();
+  const authenticated = await loadAuthStatus();
+  if (!authenticated) return;
   await loadRegistries();
   const health = await checkHealth();
   await setupPlatform(health?.default_platform || null);

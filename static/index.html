@@ -23,8 +23,10 @@
         </span>
       </a>
       <div class="masthead-right">
-        <span class="service-state" id="service-state"><i></i> 服务在线</span>
+        <span class="service-state" id="service-state"><i></i><span>服务在线</span></span>
+        <span class="current-user" id="current-user" hidden></span>
         <button class="proxy-button" id="proxy-button" type="button" title="配置网络代理">网络代理</button>
+        <button class="logout-button" id="logout-button" type="button" title="退出登录">退出</button>
         <span class="masthead-caption">OCI / Docker Registry V2</span>
       </div>
     </header>
@@ -166,7 +168,7 @@
     </main>
 
     <footer class="footer">
-      <span>镜像码头 · 本机服务</span>
+      <span>镜像码头 · v1.01 · 本机服务</span>
       <span>拉取 → 校验 → 打包，不经过第三方转换。</span>
     </footer>
   </div>

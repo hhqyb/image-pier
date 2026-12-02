@@ -1,12 +1,17 @@
 services:
   image-pier:
-    image: ghcr.io/hhqyb/image-pier:v1.00
+    image: ghcr.io/hhqyb/image-pier:v1.01
     build: .
     ports:
       - "8765:8765"
     volumes:
       - image-pier-state:/app/state
     environment:
+      IMAGE_PIER_USERNAME: ${IMAGE_PIER_USERNAME:-admin}
+      IMAGE_PIER_PASSWORD: ${IMAGE_PIER_PASSWORD:-}
+      IMAGE_PIER_COOKIE_SECURE: ${IMAGE_PIER_COOKIE_SECURE:-0}
+      IMAGE_PIER_SESSION_TTL: ${IMAGE_PIER_SESSION_TTL:-604800}
+      IMAGE_PIER_SESSION_SECRET: ${IMAGE_PIER_SESSION_SECRET:-}
       HTTPS_PROXY: ${HTTPS_PROXY:-}
       HTTP_PROXY: ${HTTP_PROXY:-}
       ALL_PROXY: ${ALL_PROXY:-}
