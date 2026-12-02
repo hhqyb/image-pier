@@ -11,6 +11,7 @@ from typing import Any
 
 import httpx
 
+from .accelerator import AcceleratedRegistryClient
 from .archive import PackageError, build_archive
 from .proxy import proxy_error_message
 from .registry import Auth, Endpoint, RegistryClient, RegistryError
@@ -35,7 +36,10 @@ class Job:
     tag: str | None
     platform: str
     display: str
+    mirror: Endpoint | None = None
     auth: Auth | None = None
+    mirror_used: bool = False
+    fallback_used: bool = False
     status: str = "queued"
     downloaded: int = 0
     total: int = 0
@@ -65,6 +69,9 @@ class Job:
             "status": self.status,
             "display": self.display,
             "platform": self.platform,
+            "accelerator": self.mirror.label if self.mirror else None,
+            "accelerator_used": self.mirror_used,
+            "accelerator_fallback": self.fallback_used,
             "downloaded": self.downloaded,
             "total": self.total,
             "percent": self.percent(),
@@ -125,6 +132,7 @@ class JobManager:
         platform: str,
         display: str,
         auth: Auth | None,
+        mirror: Endpoint | None = None,
     ) -> Job:
         self._prune()
         if self._active_count() >= self.max_active:
@@ -137,6 +145,7 @@ class JobManager:
             tag=tag,
             platform=platform,
             display=display,
+            mirror=mirror,
             auth=auth,
         )
         self.jobs[job.id] = job
@@ -144,11 +153,20 @@ class JobManager:
         return job
 
     async def _run(self, job: Job) -> None:
-        client = RegistryClient(job.endpoint, job.repo, job.auth, self.http)
+        clients: list[RegistryClient] = []
+        if job.mirror:
+            clients.append(RegistryClient(job.mirror, job.repo, None, self.http))
+        clients.append(RegistryClient(job.endpoint, job.repo, job.auth, self.http))
+        accelerated = len(clients) > 1
+        client: Any = AcceleratedRegistryClient(clients) if accelerated else clients[0]
+
         try:
             job.status = "resolving"
             job.updated_at = time.time()
             plan = await client.resolve(job.reference, job.platform)
+            if accelerated:
+                job.mirror_used = client.used_mirror
+                job.fallback_used = client.fallback_used
             job.total = plan.total_size
             job.layers_total = len(plan.layers)
             job.status = "downloading"
@@ -180,6 +198,9 @@ class JobManager:
                 phase=phase,
                 cancelled=lambda: job.cancelled,
             )
+            if accelerated:
+                job.mirror_used = client.used_mirror
+                job.fallback_used = client.fallback_used
             job.tar_path = result.tar_path
             job.filename = result.filename
             job.size = result.size

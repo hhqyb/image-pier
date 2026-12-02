@@ -15,6 +15,13 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import __version__
+from .accelerator import (
+    AcceleratorConfigError,
+    load_accelerator_settings,
+    mirror_endpoint_for,
+    save_accelerator_settings,
+    test_accelerator_rule,
+)
 from .auth import (
     COOKIE_NAME,
     MIN_PASSWORD_LENGTH,
@@ -96,6 +103,21 @@ class SettingsIn(BaseModel):
     no_proxy: str | None = Field(default=None, max_length=2000)
 
 
+class AcceleratorRuleIn(BaseModel):
+    registry: str = Field(min_length=1, max_length=300)
+    mirror: str = Field(min_length=1, max_length=1000)
+
+
+class AcceleratorIn(BaseModel):
+    enabled: bool = False
+    rules: list[AcceleratorRuleIn] = Field(default_factory=list, max_length=32)
+
+
+class AcceleratorTestIn(BaseModel):
+    registry: str = Field(min_length=1, max_length=300)
+    mirror: str = Field(min_length=1, max_length=1000)
+
+
 class AuthLoginIn(BaseModel):
     username: str = Field(min_length=1, max_length=64)
     password: str = Field(min_length=1, max_length=256)
@@ -164,6 +186,7 @@ async def lifespan(app: FastAPI):
 
     app.state.state_dir = state_dir
     app.state.auth = AuthManager(state_dir)
+    app.state.accelerator = load_accelerator_settings(state_dir)
     app.state.proxy_settings = settings
     app.state.proxy_error = proxy_error
     app.state.proxy_pending = False
@@ -181,6 +204,11 @@ async def lifespan(app: FastAPI):
         logger.info("出站代理：未启用（直连）")
     if proxy_error:
         logger.warning("代理配置问题：%s", proxy_error)
+    accelerator = app.state.accelerator
+    if accelerator.error:
+        logger.warning("镜像加速配置问题：%s", accelerator.error)
+    elif accelerator.enabled and accelerator.rules:
+        logger.info("镜像加速：已启用 %d 条规则", len(accelerator.rules))
 
     try:
         yield
@@ -374,6 +402,42 @@ async def registries():
     return {"registries": presets_payload()}
 
 
+@app.get("/api/accelerator")
+async def get_accelerator(request: Request):
+    return request.app.state.accelerator.public()
+
+
+@app.put("/api/accelerator")
+async def update_accelerator(payload: AcceleratorIn, request: Request):
+    try:
+        settings = save_accelerator_settings(
+            request.app.state.state_dir,
+            payload.enabled,
+            [
+                {"registry": rule.registry, "mirror": rule.mirror}
+                for rule in payload.rules
+            ],
+        )
+    except AcceleratorConfigError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    request.app.state.accelerator = settings
+    return settings.public()
+
+
+@app.post("/api/accelerator/test")
+async def test_accelerator(payload: AcceleratorTestIn, request: Request):
+    try:
+        return await test_accelerator_rule(
+            request.app.state.http, payload.registry, payload.mirror
+        )
+    except AcceleratorConfigError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except RegistryError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail=proxy_error_message(exc)) from exc
+
+
 @app.get("/api/settings")
 async def get_settings(request: Request):
     return _settings_payload(request)
@@ -543,6 +607,7 @@ async def create_download(payload: DownloadIn, request: Request):
     name = display_repo(endpoint, repo)
     display = f"{name}@{reference}" if reference.startswith("sha256:") else f"{name}:{reference}"
     auth = payload.auth.to_auth() if payload.auth else None
+    mirror = mirror_endpoint_for(endpoint, request.app.state.accelerator)
 
     job = await request.app.state.jobs.create(
         endpoint=endpoint,
@@ -552,6 +617,7 @@ async def create_download(payload: DownloadIn, request: Request):
         platform=platform,
         display=display,
         auth=auth,
+        mirror=mirror,
     )
     return job.to_dict()
 

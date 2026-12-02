@@ -41,6 +41,18 @@ const els = {
   toast: $("toast"),
   serviceState: $("service-state"),
   proxyButton: $("proxy-button"),
+  acceleratorButton: $("accelerator-button"),
+  acceleratorDialog: $("accelerator-dialog"),
+  acceleratorForm: $("accelerator-form"),
+  acceleratorClose: $("accelerator-close"),
+  acceleratorEnabled: $("accelerator-enabled"),
+  acceleratorPresets: $("accelerator-presets"),
+  acceleratorRules: $("accelerator-rules"),
+  acceleratorAdd: $("add-accelerator-rule"),
+  acceleratorTest: $("test-accelerator"),
+  acceleratorSave: $("save-accelerator"),
+  acceleratorStatus: $("accelerator-status"),
+  acceleratorRegistryOptions: $("accelerator-registry-options"),
   currentUser: $("current-user"),
   logoutButton: $("logout-button"),
   settingsDialog: $("settings-dialog"),
@@ -762,6 +774,262 @@ async function loadProxyState() {
   }
 }
 
+function registryDisplayName(host) {
+  const preset = state.registries.find((item) => item.key === host);
+  return preset ? preset.label : host;
+}
+
+function populateAcceleratorRegistryOptions() {
+  els.acceleratorRegistryOptions.replaceChildren();
+  for (const registry of state.registries) {
+    const option = document.createElement("option");
+    option.value = registry.key;
+    option.label = registry.label;
+    els.acceleratorRegistryOptions.append(option);
+  }
+}
+
+function setAcceleratorStatus(message, tone = "") {
+  els.acceleratorStatus.textContent = message;
+  els.acceleratorStatus.className = `settings-status${tone ? ` is-${tone}` : ""}`;
+}
+
+function addAcceleratorRule(rule = {}) {
+  const row = document.createElement("div");
+  row.className = "accelerator-rule";
+
+  const registry = document.createElement("input");
+  registry.className = "accelerator-registry";
+  registry.setAttribute("list", "accelerator-registry-options");
+  registry.placeholder = "docker.io";
+  registry.spellcheck = false;
+  registry.value = rule.registry || "";
+
+  const mirror = document.createElement("input");
+  mirror.className = "accelerator-mirror";
+  mirror.placeholder = "https://docker.m.daocloud.io";
+  mirror.spellcheck = false;
+  mirror.value = rule.mirror || "";
+
+  const remove = document.createElement("button");
+  remove.type = "button";
+  remove.className = "rule-remove";
+  remove.setAttribute("aria-label", "删除加速规则");
+  remove.textContent = "×";
+  remove.addEventListener("click", () => row.remove());
+
+  row.append(registry, mirror, remove);
+  els.acceleratorRules.append(row);
+  return row;
+}
+
+function collectAcceleratorRules() {
+  const rules = [];
+  for (const row of els.acceleratorRules.querySelectorAll(".accelerator-rule")) {
+    const registry = row.querySelector(".accelerator-registry").value.trim();
+    const mirror = row.querySelector(".accelerator-mirror").value.trim();
+    if (!registry && !mirror) continue;
+    if (!registry || !mirror) {
+      throw new Error("每条规则都要填写仓库和加速地址");
+    }
+    rules.push({ registry, mirror });
+  }
+  return rules;
+}
+
+function setAcceleratorRowStatus(row, status) {
+  row.classList.remove("is-ok", "is-error");
+  if (status === "ok") row.classList.add("is-ok");
+  if (status === "error") row.classList.add("is-error");
+}
+
+function renderAcceleratorPresets(presets) {
+  els.acceleratorPresets.replaceChildren();
+  for (const preset of presets || []) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "preset-chip";
+    button.textContent = `${registryDisplayName(preset.registry)} · ${preset.label}`;
+    button.title = preset.note || preset.mirror;
+    button.addEventListener("click", () => applyAcceleratorPreset(preset));
+    els.acceleratorPresets.append(button);
+  }
+}
+
+function applyAcceleratorPreset(preset) {
+  let target = null;
+  for (const row of els.acceleratorRules.querySelectorAll(".accelerator-rule")) {
+    const registry = row.querySelector(".accelerator-registry").value.trim();
+    if (!registry || registry === preset.registry) {
+      target = row;
+      break;
+    }
+  }
+  if (!target) target = addAcceleratorRule({ registry: preset.registry });
+  target.querySelector(".accelerator-registry").value = preset.registry;
+  target.querySelector(".accelerator-mirror").value = preset.mirror;
+  els.acceleratorEnabled.checked = true;
+  setAcceleratorRowStatus(target, null);
+  setAcceleratorStatus(`已填入 ${preset.label}，保存后生效。`, "success");
+}
+
+function updateAcceleratorBadge(data) {
+  const hasRules = Array.isArray(data?.rules) && data.rules.length > 0;
+  const enabled = Boolean(data?.enabled && hasRules);
+  els.acceleratorButton.classList.toggle("is-on", enabled);
+  els.acceleratorButton.classList.toggle("is-error", Boolean(data?.error));
+  if (data?.error) {
+    els.acceleratorButton.textContent = "加速配置错误";
+    els.acceleratorButton.title = data.error;
+  } else if (enabled) {
+    els.acceleratorButton.textContent = "加速已启用";
+    els.acceleratorButton.title = `镜像加速：${data.rules.map((rule) => rule.mirror).join("、")}`;
+  } else {
+    els.acceleratorButton.textContent = "镜像加速";
+    els.acceleratorButton.title = "配置镜像加速";
+  }
+}
+
+function renderAcceleratorSettings(data) {
+  els.acceleratorEnabled.checked = Boolean(data.enabled);
+  els.acceleratorRules.replaceChildren();
+  for (const rule of data.rules || []) addAcceleratorRule(rule);
+  if (!els.acceleratorRules.children.length) addAcceleratorRule();
+  renderAcceleratorPresets(data.presets);
+  setAcceleratorStatus(
+    data.error || (data.enabled ? "已启用；保存后新任务生效。" : "当前未启用。"),
+    data.error ? "error" : "",
+  );
+}
+
+async function loadAcceleratorState() {
+  try {
+    const data = await api("/api/accelerator");
+    updateAcceleratorBadge(data);
+  } catch {
+    // 保持默认按钮文案，打开设置时再报错。
+  }
+}
+
+async function openAccelerator() {
+  if (!els.acceleratorDialog.open) els.acceleratorDialog.showModal();
+  setAcceleratorStatus("正在读取加速设置…");
+  try {
+    const data = await api("/api/accelerator");
+    renderAcceleratorSettings(data);
+    updateAcceleratorBadge(data);
+  } catch (error) {
+    setAcceleratorStatus(error.message || "读取加速设置失败", "error");
+  }
+  const firstInput = els.acceleratorRules.querySelector(".accelerator-registry");
+  if (firstInput) firstInput.focus();
+}
+
+async function saveAccelerator(event) {
+  event.preventDefault();
+  let rules;
+  try {
+    rules = collectAcceleratorRules();
+  } catch (error) {
+    setAcceleratorStatus(error.message, "error");
+    return;
+  }
+
+  els.acceleratorSave.disabled = true;
+  els.acceleratorTest.disabled = true;
+  const label = els.acceleratorSave.textContent;
+  els.acceleratorSave.textContent = "保存中…";
+  setAcceleratorStatus("正在保存加速设置…");
+
+  try {
+    const data = await api("/api/accelerator", {
+      method: "PUT",
+      body: { enabled: els.acceleratorEnabled.checked, rules },
+    });
+    renderAcceleratorSettings(data);
+    updateAcceleratorBadge(data);
+    if (data.enabled && data.rules.length) {
+      setAcceleratorStatus("已保存。新下载任务会优先使用加速源。", "success");
+      toast("镜像加速设置已更新", "success");
+    } else {
+      setAcceleratorStatus("已保存。镜像加速未启用。", "");
+    }
+  } catch (error) {
+    setAcceleratorStatus(error.message || "保存加速设置失败", "error");
+  } finally {
+    els.acceleratorSave.disabled = false;
+    els.acceleratorTest.disabled = false;
+    els.acceleratorSave.textContent = label;
+  }
+}
+
+async function testAcceleratorRules() {
+  const rows = [...els.acceleratorRules.querySelectorAll(".accelerator-rule")].filter(
+    (row) =>
+      row.querySelector(".accelerator-registry").value.trim() ||
+      row.querySelector(".accelerator-mirror").value.trim(),
+  );
+  if (!rows.length) {
+    setAcceleratorStatus("先添加一条加速规则再测试。", "error");
+    return;
+  }
+
+  els.acceleratorTest.disabled = true;
+  els.acceleratorSave.disabled = true;
+  const label = els.acceleratorTest.textContent;
+  let failed = 0;
+  let firstError = "";
+
+  try {
+    for (let index = 0; index < rows.length; index += 1) {
+      const row = rows[index];
+      const registry = row.querySelector(".accelerator-registry").value.trim();
+      const mirror = row.querySelector(".accelerator-mirror").value.trim();
+      setAcceleratorRowStatus(row, null);
+      if (!registry || !mirror) {
+        setAcceleratorRowStatus(row, "error");
+        failed += 1;
+        if (!firstError) firstError = "有规则缺少仓库或加速地址";
+        continue;
+      }
+      setAcceleratorStatus(`正在测试第 ${index + 1}/${rows.length} 条规则…`);
+      try {
+        const data = await api("/api/accelerator/test", {
+          method: "POST",
+          body: { registry, mirror },
+        });
+        setAcceleratorRowStatus(row, "ok");
+        row.title = `${data.message || "测试通过"} · ${data.elapsed_ms} ms`;
+      } catch (error) {
+        setAcceleratorRowStatus(row, "error");
+        row.title = error.message || "测试失败";
+        failed += 1;
+        if (!firstError) firstError = error.message || "测试失败";
+      }
+    }
+
+    if (failed) {
+      setAcceleratorStatus(
+        `${rows.length} 条规则中 ${failed} 条失败：${firstError}`,
+        "error",
+      );
+    } else {
+      setAcceleratorStatus(`全部通过（${rows.length} 条规则）。`, "success");
+    }
+  } finally {
+    els.acceleratorTest.disabled = false;
+    els.acceleratorSave.disabled = false;
+    els.acceleratorTest.textContent = label;
+  }
+}
+
+function jobAcceleratorSuffix(job) {
+  if (!job.accelerator) return "";
+  if (job.accelerator_fallback) return ` · 加速源 ${job.accelerator}（已回源）`;
+  if (job.accelerator_used) return ` · 加速源 ${job.accelerator}（生效）`;
+  return ` · 加速源 ${job.accelerator}`;
+}
+
 async function loadAuthStatus() {
   try {
     const data = await api("/api/auth/status");
@@ -970,6 +1238,9 @@ function updateJob(job) {
     els.jobDetail.textContent = "任务已排队，马上开始。";
   }
 
+  const acceleratorSuffix = jobAcceleratorSuffix(job);
+  if (acceleratorSuffix) els.jobDetail.textContent += acceleratorSuffix;
+
   if (job.status === "ready" && job.download_url) {
     els.jobLink.href = job.download_url;
     els.jobLink.hidden = false;
@@ -1008,7 +1279,7 @@ function triggerBrowserDownload(job) {
 
   els.jobLink.href = job.download_url;
   els.jobLink.hidden = false;
-  els.jobDetail.textContent = `${job.filename || "镜像 tar"} · ${formatBytes(job.size)}；已开始下载，链接 2 小时内有效。`;
+  els.jobDetail.textContent = `${job.filename || "镜像 tar"} · ${formatBytes(job.size)}；已开始下载，链接 2 小时内有效。${jobAcceleratorSuffix(job)}`;
   els.downloadBtn.disabled = false;
   els.downloadBtn.textContent = "重新下载";
   toast("镜像已打包，下载已开始", "success");
@@ -1250,6 +1521,17 @@ function bindEvents() {
   });
 
   els.proxyButton.addEventListener("click", openSettings);
+  els.acceleratorButton.addEventListener("click", openAccelerator);
+  els.acceleratorClose.addEventListener("click", () => els.acceleratorDialog.close());
+  els.acceleratorDialog.addEventListener("click", (event) => {
+    if (event.target === els.acceleratorDialog) els.acceleratorDialog.close();
+  });
+  els.acceleratorForm.addEventListener("submit", saveAccelerator);
+  els.acceleratorAdd.addEventListener("click", () => {
+    const row = addAcceleratorRule();
+    row.querySelector(".accelerator-registry").focus();
+  });
+  els.acceleratorTest.addEventListener("click", testAcceleratorRules);
   els.logoutButton.addEventListener("click", logout);
   els.settingsClose.addEventListener("click", () => els.settingsDialog.close());
   els.settingsDialog.addEventListener("click", (event) => {
@@ -1293,6 +1575,8 @@ async function init() {
   const health = await checkHealth();
   await setupPlatform(health?.default_platform || null);
   await loadProxyState();
+  populateAcceleratorRegistryOptions();
+  await loadAcceleratorState();
   renderDefaultEmpty();
 }
 

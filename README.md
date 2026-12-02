@@ -4,7 +4,7 @@
 
 从任意 Docker / OCI Registry 搜索、选择镜像，服务端解析 manifest、逐层校验，再打包成 `docker load` 能直接吃的 tar，浏览器下载到本地。
 
-不需要本机安装 Docker，下载链路只走 Registry HTTP API。当前版本：`v1.02`。
+不需要本机安装 Docker，下载链路只走 Registry HTTP API。当前版本：`v1.03`。
 
 ## 功能
 
@@ -15,6 +15,7 @@
 - **多架构**：下载时选择 `linux/amd64`、`linux/arm64` 等平台，服务端从 manifest index 中挑对应镜像。
 - **完整性校验**：校验每个 blob 的 sha256，以及解压后层的 diffID 是否与镜像配置一致。
 - **网络代理**：HTTP / HTTPS / SOCKS5 / SOCKS5H，支持 `NO_PROXY` 与 localhost 直连，界面里可配置和测试。
+- **镜像加速**：按仓库配置第三方 Registry 加速源，下载优先走加速地址，失败自动回源；加速请求不携带 Registry 凭据。
 - **下载任务**：后台任务 + 进度轮询，最多 4 个并发；临时文件到期自动清理。
 
 ## 快速开始
@@ -45,21 +46,21 @@ python3 -m venv .venv
 GitHub Actions 在推送 `v*` tag 时构建 `linux/amd64` / `linux/arm64` 多架构镜像，并推送到 GitHub Container Registry。
 
 ```bash
-docker pull ghcr.io/hhqyb/image-pier:v1.02
+docker pull ghcr.io/hhqyb/image-pier:v1.03
 
 docker run -d --name image-pier \
   -p 8765:8765 \
   -v image-pier-state:/app/state \
-  ghcr.io/hhqyb/image-pier:v1.02
+  ghcr.io/hhqyb/image-pier:v1.03
 ```
 
 打开 <http://127.0.0.1:8765>，第一次访问会进入管理员账号设置。状态目录挂载到命名卷 `image-pier-state`，管理员账号、会话密钥和代理设置都会保留。
 
 - 容器内应用以 UID `10001` 运行，监听 `0.0.0.0:8765`。
 - Docker 容器里访问宿主机代理：macOS / Windows 用 `http://host.docker.internal:7890`；Linux 用宿主机局域网地址或 `--network host`。也可以启动后在页面右上角配置代理。
-- 本地构建：`docker build -t image-pier:v1.02 .`
+- 本地构建：`docker build -t image-pier:v1.03 .`
 - Compose：`docker compose up -d`；加 `--build` 强制本地构建。Compose 支持通过 `IMAGE_PIER_PASSWORD` 等环境变量注入账号。
-- 注意：`v1.00` 镜像是加入登录验证之前的版本，公网使用请用 `v1.02` 或更新版本。
+- 注意：`v1.00` 镜像是加入登录验证之前的版本，公网使用请用 `v1.03` 或更新版本。
 
 ```bash
 # 代理示例（macOS / Windows Docker Desktop）
@@ -67,7 +68,7 @@ docker run -d --name image-pier \
   -p 8765:8765 \
   -v image-pier-state:/app/state \
   -e HTTPS_PROXY=http://host.docker.internal:7890 \
-  ghcr.io/hhqyb/image-pier:v1.02
+  ghcr.io/hhqyb/image-pier:v1.03
 ```
 
 ## 登录与账号
@@ -105,7 +106,7 @@ docker run -d --name image-pier \
   -v image-pier-state:/app/state \
   -e IMAGE_PIER_USERNAME=admin \
   -e IMAGE_PIER_PASSWORD='use-a-strong-password' \
-  ghcr.io/hhqyb/image-pier:v1.02
+  ghcr.io/hhqyb/image-pier:v1.03
 ```
 
 **首次设置接口在配置完成前是开放的**。如果要在公网暴露，先在本机完成初始化，或者直接用 `IMAGE_PIER_PASSWORD` 环境变量启动，再开放端口。
@@ -187,6 +188,29 @@ IMAGE_PIER_STATE_DIR=/var/lib/image-pier \
 
 HTTP 代理需要支持 HTTPS 的 `CONNECT` 方法。SOCKS 依赖 `socksio`，已经包含在 `requirements.txt` 的 `httpx[socks]` 里。
 
+## 镜像加速
+
+国内拉取 Docker Hub / GHCR 慢时，可以在右上角“镜像加速”里按仓库配置加速源。下载时会优先走加速地址；manifest、配置或层请求失败会自动回源到原仓库，不会因为加速源挂掉导致整单失败。
+
+- 内置常用加速源：DaoCloud、1ms.run、rat.dev、1Panel（仅中国大陆）、南京大学 GHCR / Quay 镜像
+- 规则按仓库匹配，例如 `docker.io → https://docker.m.daocloud.io`、`ghcr.io → https://ghcr.nju.edu.cn`
+- 加速请求只使用匿名凭据，**不会把 Registry 用户名密码发给加速源**；私有镜像认证失败会自动回源
+- 搜索和标签仍走原仓库；加速只影响 manifest、配置和镜像层下载
+- 修改规则后新任务立即生效，进行中的任务不受影响
+- 加速源是第三方服务，可用性和信任风险自行评估；下载层仍会校验 sha256 和 diffID
+- 规则保存在 `state/accelerator.json`（600）：
+
+```json
+{
+  "version": 1,
+  "enabled": true,
+  "rules": [
+    {"registry": "docker.io", "mirror": "https://docker.m.daocloud.io"},
+    {"registry": "ghcr.io", "mirror": "https://ghcr.nju.edu.cn"}
+  ]
+}
+```
+
 ## 支持范围
 
 | 仓库 | 关键词搜索 | 说明 |
@@ -249,6 +273,9 @@ DELETE /api/downloads/{id}
 GET    /api/settings
 PUT    /api/settings                {proxy_url, no_proxy}
 POST   /api/settings/test           {proxy_url, no_proxy}
+GET    /api/accelerator
+PUT    /api/accelerator             {enabled, rules}
+POST   /api/accelerator/test        {registry, mirror}
 ```
 
 除 `/api/health` 和 `/api/auth/*` 外，所有接口都需要登录会话 Cookie。命令行调用可以先登录：
@@ -298,6 +325,7 @@ image-pier/
 │   ├── archive.py    # 层下载、解压、digest/diffID 校验、tar 打包
 │   ├── jobs.py       # 下载任务与进度
 │   ├── proxy.py      # 代理路由、NO_PROXY、配置持久化
+│   ├── accelerator.py # 镜像加速规则、回源客户端、加速源测试
 │   └── auth.py       # 管理员账号、PBKDF2、签名会话、登录限速
 ├── static/
 │   ├── index.html
@@ -306,6 +334,7 @@ image-pier/
 │   ├── app.js
 │   └── login.js
 ├── tests/
+│   ├── test_accelerator.py
 │   ├── test_auth.py
 │   ├── test_proxy.py
 │   └── test_registry.py
@@ -318,6 +347,7 @@ image-pier/
 
 ## 版本
 
+- **v1.03**：新增镜像加速；支持按仓库配置第三方 Registry 加速源，下载失败自动回源，加速请求不携带 Registry 凭据。
 - **v1.02**：修复登录页和首次设置卡片复用 `auth-panel` 三列网格导致的布局挤压；登录表单恢复单列铺满，宽屏显示更正常。
 - **v1.01**：新增登录验证、首次管理员设置、签名会话 Cookie、登录限速；所有 API 和下载接口默认需要登录，镜像同步发布到 GHCR。
 - **v1.00**：首个版本，支持任意 Registry、代理和 `docker load` tar 打包；**没有登录验证，公网不要使用**。

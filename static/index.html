@@ -26,6 +26,7 @@
         <span class="service-state" id="service-state"><i></i><span>服务在线</span></span>
         <span class="current-user" id="current-user" hidden></span>
         <button class="proxy-button" id="proxy-button" type="button" title="配置网络代理">网络代理</button>
+        <button class="proxy-button" id="accelerator-button" type="button" title="配置镜像加速">镜像加速</button>
         <button class="logout-button" id="logout-button" type="button" title="退出登录">退出</button>
         <span class="masthead-caption">OCI / Docker Registry V2</span>
       </div>
@@ -168,7 +169,7 @@
     </main>
 
     <footer class="footer">
-      <span>镜像码头 · v1.02 · 本机服务</span>
+      <span>镜像码头 · v1.03 · 本机服务</span>
       <span>拉取 → 校验 → 打包，不经过第三方转换。</span>
     </footer>
   </div>
@@ -199,6 +200,43 @@
         </div>
         <p class="settings-status" id="settings-status" aria-live="polite"></p>
         <p class="settings-hint">设置写入本机 <code>state/settings.json</code>（权限 600）。保存后立即生效；如果有下载任务正在进行，重启服务后生效。</p>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="accelerator-dialog" class="settings-dialog" aria-labelledby="accelerator-title">
+    <form id="accelerator-form" class="settings-form">
+      <header class="settings-head">
+        <div>
+          <h2 id="accelerator-title">镜像加速</h2>
+          <p class="settings-sub">下载优先走加速源，manifest 或层失败自动回源到原仓库。</p>
+        </div>
+        <button type="button" class="icon-button" id="accelerator-close" aria-label="关闭设置">×</button>
+      </header>
+      <div class="settings-body">
+        <label class="switch-row">
+          <input type="checkbox" id="accelerator-enabled">
+          <span>启用镜像加速</span>
+        </label>
+        <div class="accelerator-section">
+          <p class="accelerator-label">常用加速源</p>
+          <div class="accelerator-presets" id="accelerator-presets"></div>
+        </div>
+        <div class="accelerator-section">
+          <div class="accelerator-head">
+            <span>仓库</span><span>加速地址</span><span></span>
+          </div>
+          <div class="accelerator-rules" id="accelerator-rules"></div>
+          <button type="button" class="accelerator-add" id="add-accelerator-rule">添加规则</button>
+        </div>
+        <datalist id="accelerator-registry-options"></datalist>
+        <p class="settings-hint">加速请求只使用匿名凭据，不会把仓库账号密码发给加速源；私有镜像失败会自动回源。搜索和标签仍走原仓库。</p>
+        <div class="settings-actions">
+          <button type="button" class="ghost" id="test-accelerator">测试全部</button>
+          <button type="submit" class="primary" id="save-accelerator">保存设置</button>
+        </div>
+        <p class="settings-status" id="accelerator-status" aria-live="polite"></p>
+        <p class="settings-hint">规则保存在本机 <code>state/accelerator.json</code>，修改后新任务立即生效。</p>
       </div>
     </form>
   </dialog>

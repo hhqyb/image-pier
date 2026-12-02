@@ -13,7 +13,7 @@ from typing import Any, AsyncIterator, Callable
 
 import httpx
 
-from .registry import Endpoint, ImagePlan, RegistryClient, RegistryError
+from .registry import Endpoint, ImagePlan, RegistryError
 
 CHUNK_SIZE = 256 * 1024
 ZSTD_MAGIC = b"\x28\xb5\x2f\xfd"
@@ -152,7 +152,7 @@ async def _decompress_layer(
 
 
 async def _download_config(
-    client: RegistryClient,
+    client: Any,
     descriptor: dict[str, Any],
     progress: ProgressCallback,
     total: int,
@@ -235,7 +235,7 @@ def archive_filename(endpoint: Endpoint, repo: str, reference: str) -> str:
 
 
 async def build_archive(
-    client: RegistryClient,
+    client: Any,
     plan: ImagePlan,
     workdir: Path,
     endpoint: Endpoint,
