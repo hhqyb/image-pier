@@ -1,6 +1,6 @@
 services:
   image-pier:
-    image: ghcr.io/hhqyb/image-pier:v1.01
+    image: ghcr.io/hhqyb/image-pier:v1.02
     build: .
     ports:
       - "8765:8765"

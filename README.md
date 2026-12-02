@@ -4,7 +4,7 @@
 
 从任意 Docker / OCI Registry 搜索、选择镜像，服务端解析 manifest、逐层校验，再打包成 `docker load` 能直接吃的 tar，浏览器下载到本地。
 
-不需要本机安装 Docker，下载链路只走 Registry HTTP API。当前版本：`v1.01`。
+不需要本机安装 Docker，下载链路只走 Registry HTTP API。当前版本：`v1.02`。
 
 ## 功能
 
@@ -45,21 +45,21 @@ python3 -m venv .venv
 GitHub Actions 在推送 `v*` tag 时构建 `linux/amd64` / `linux/arm64` 多架构镜像，并推送到 GitHub Container Registry。
 
 ```bash
-docker pull ghcr.io/hhqyb/image-pier:v1.01
+docker pull ghcr.io/hhqyb/image-pier:v1.02
 
 docker run -d --name image-pier \
   -p 8765:8765 \
   -v image-pier-state:/app/state \
-  ghcr.io/hhqyb/image-pier:v1.01
+  ghcr.io/hhqyb/image-pier:v1.02
 ```
 
 打开 <http://127.0.0.1:8765>，第一次访问会进入管理员账号设置。状态目录挂载到命名卷 `image-pier-state`，管理员账号、会话密钥和代理设置都会保留。
 
 - 容器内应用以 UID `10001` 运行，监听 `0.0.0.0:8765`。
 - Docker 容器里访问宿主机代理：macOS / Windows 用 `http://host.docker.internal:7890`；Linux 用宿主机局域网地址或 `--network host`。也可以启动后在页面右上角配置代理。
-- 本地构建：`docker build -t image-pier:v1.01 .`
+- 本地构建：`docker build -t image-pier:v1.02 .`
 - Compose：`docker compose up -d`；加 `--build` 强制本地构建。Compose 支持通过 `IMAGE_PIER_PASSWORD` 等环境变量注入账号。
-- 注意：`v1.00` 镜像是加入登录验证之前的版本，公网使用请用 `v1.01` 或更新版本。
+- 注意：`v1.00` 镜像是加入登录验证之前的版本，公网使用请用 `v1.02` 或更新版本。
 
 ```bash
 # 代理示例（macOS / Windows Docker Desktop）
@@ -67,7 +67,7 @@ docker run -d --name image-pier \
   -p 8765:8765 \
   -v image-pier-state:/app/state \
   -e HTTPS_PROXY=http://host.docker.internal:7890 \
-  ghcr.io/hhqyb/image-pier:v1.01
+  ghcr.io/hhqyb/image-pier:v1.02
 ```
 
 ## 登录与账号
@@ -105,7 +105,7 @@ docker run -d --name image-pier \
   -v image-pier-state:/app/state \
   -e IMAGE_PIER_USERNAME=admin \
   -e IMAGE_PIER_PASSWORD='use-a-strong-password' \
-  ghcr.io/hhqyb/image-pier:v1.01
+  ghcr.io/hhqyb/image-pier:v1.02
 ```
 
 **首次设置接口在配置完成前是开放的**。如果要在公网暴露，先在本机完成初始化，或者直接用 `IMAGE_PIER_PASSWORD` 环境变量启动，再开放端口。
@@ -318,6 +318,7 @@ image-pier/
 
 ## 版本
 
+- **v1.02**：修复登录页和首次设置卡片复用 `auth-panel` 三列网格导致的布局挤压；登录表单恢复单列铺满，宽屏显示更正常。
 - **v1.01**：新增登录验证、首次管理员设置、签名会话 Cookie、登录限速；所有 API 和下载接口默认需要登录，镜像同步发布到 GHCR。
 - **v1.00**：首个版本，支持任意 Registry、代理和 `docker load` tar 打包；**没有登录验证，公网不要使用**。
 
