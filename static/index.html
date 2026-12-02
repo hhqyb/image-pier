@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>镜像码头 · 任意 Registry 镜像下载</title>
+  <meta name="description" content="搜索 Docker Hub、GHCR、Quay 或任意 OCI Registry，把镜像打包成 docker load 可用的 tar 下载到本地。">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%230a151c'/%3E%3Cpath d='M6 11 16 6l10 5v10l-10 5L6 21z' fill='none' stroke='%23f2a93b' stroke-width='1.7'/%3E%3Cpath d='M6 11l10 5 10-5M16 16v10' fill='none' stroke='%23f2a93b' stroke-width='1.7'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <div class="page">
+    <header class="masthead">
+      <a class="brand" href="/" aria-label="镜像码头首页">
+        <svg class="brand-mark" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+          <path d="M5 10.2 16 4.8l11 5.4v11.6L16 27.2 5 21.8z" stroke="currentColor" stroke-width="1.5"/>
+          <path d="M5 10.2 16 15.6l11-5.4M16 15.6v11.6" stroke="currentColor" stroke-width="1.5"/>
+          <path d="M11 13.2v5.8" stroke="currentColor" stroke-width="1.5"/>
+        </svg>
+        <span class="brand-text">
+          <strong>镜像码头</strong>
+          <small>IMAGE PIER</small>
+        </span>
+      </a>
+      <div class="masthead-right">
+        <span class="service-state" id="service-state"><i></i> 服务在线</span>
+        <button class="proxy-button" id="proxy-button" type="button" title="配置网络代理">网络代理</button>
+        <span class="masthead-caption">OCI / Docker Registry V2</span>
+      </div>
+    </header>
+
+    <main>
+      <section class="hero" aria-labelledby="hero-title">
+        <div class="hero-copy">
+          <h1 id="hero-title">搜镜像，打包，<br>直接带走。</h1>
+          <p>从 Docker Hub、GHCR、Quay 或你自己的仓库拉取镜像。服务端逐层校验 digest 和 diffID，打包成 <code>docker load</code> 能直接吃的 tar。</p>
+        </div>
+        <aside class="route-sheet" aria-label="取货流程">
+          <div class="sheet-head">
+            <span>取货单</span>
+            <span class="sheet-code">IMAGE → TAR</span>
+          </div>
+          <dl class="route-list">
+            <div><dt>来源</dt><dd>docker.io / ghcr.io / your.registry</dd></div>
+            <div><dt>解析</dt><dd>manifest · platform</dd></div>
+            <div><dt>校验</dt><dd>blob digest · rootfs diffID</dd></div>
+            <div><dt>输出</dt><dd>docker load 可用 .tar</dd></div>
+          </dl>
+        </aside>
+      </section>
+
+      <section class="dock" aria-label="镜像搜索">
+        <form id="search-form" class="dock-form">
+          <label class="field registry-field" for="registry-select">
+            <span class="field-label">仓库</span>
+            <select id="registry-select" name="registry"></select>
+          </label>
+          <label class="field query-field" for="query-input">
+            <span class="field-label">搜索关键词 / 镜像地址</span>
+            <input id="query-input" name="query" type="search" autocomplete="off" spellcheck="false"
+                   placeholder="nginx，或 ghcr.io/owner/repo:tag">
+          </label>
+          <button class="primary search-button" id="search-btn" type="submit">搜索</button>
+        </form>
+        <div class="dock-under">
+          <div class="dock-hint-wrap">
+            <input id="custom-registry" class="custom-registry" hidden
+                   placeholder="registry.example.com 或 http://10.0.0.5:5000" spellcheck="false"
+                   aria-label="自定义 Registry 地址">
+            <p id="search-hint" class="dock-hint">输入关键词搜索 Docker Hub 镜像，也可以直接粘贴完整镜像地址。</p>
+          </div>
+          <button class="text-button" id="auth-toggle" type="button" aria-expanded="false" aria-controls="auth-panel">
+            私有仓库认证
+          </button>
+        </div>
+        <div class="auth-panel" id="auth-panel" hidden>
+          <label class="field"><span class="field-label">用户名</span><input id="auth-username" autocomplete="username" spellcheck="false"></label>
+          <label class="field"><span class="field-label">密码 / PAT</span><input id="auth-password" type="password" autocomplete="current-password"></label>
+          <label class="field"><span class="field-label">Bearer Token</span><input id="auth-token" type="password" autocomplete="off" spellcheck="false"></label>
+          <p class="auth-note">只随本次请求发送到本机服务，不落盘、不写日志。填了 Token 时优先使用 Token。</p>
+        </div>
+      </section>
+
+      <section class="workspace" aria-label="镜像搜索与下载">
+        <aside class="results-pane" aria-labelledby="results-title">
+          <div class="pane-head">
+            <h2 id="results-title">结果</h2>
+            <span class="count" id="results-count" aria-live="polite"></span>
+          </div>
+          <div id="results-list" class="results-list"></div>
+          <div id="results-empty" class="empty-state">
+            <p class="empty-title">还没有结果</p>
+            <p>试试 <button class="inline-query" type="button" data-q="nginx">nginx</button>、<button class="inline-query" type="button" data-q="postgres">postgres</button>、<button class="inline-query" type="button" data-q="redis">redis</button>，或者直接粘贴完整镜像地址。</p>
+          </div>
+          <button id="load-more" class="ghost load-more" type="button" hidden>加载更多</button>
+        </aside>
+
+        <section class="detail-pane" aria-live="polite">
+          <div id="detail-empty" class="detail-empty">
+            <p class="empty-title">选一个镜像</p>
+            <p>左侧选择仓库，右侧挑 tag 和平台，然后下载。</p>
+          </div>
+
+          <div id="detail" hidden>
+            <header class="detail-head">
+              <div class="detail-title">
+                <span class="detail-registry" id="detail-registry"></span>
+                <h2 id="detail-name"></h2>
+              </div>
+              <span id="detail-official" class="stamp" hidden>OFFICIAL</span>
+            </header>
+            <p id="detail-desc" class="detail-desc"></p>
+            <div id="detail-stats" class="detail-stats"></div>
+
+            <section class="tags-block" aria-labelledby="tags-title">
+              <div class="tags-head">
+                <h3 id="tags-title">标签</h3>
+                <span id="tag-count" class="tag-count"></span>
+                <input id="tag-filter" class="tag-filter" placeholder="过滤标签" spellcheck="false" aria-label="过滤标签">
+              </div>
+              <div id="tag-list" class="tag-list" aria-live="polite"></div>
+              <p id="tag-empty" class="tag-empty" hidden></p>
+              <button id="tags-more" class="ghost tags-more" type="button" hidden>加载更多标签</button>
+            </section>
+
+            <section class="download-block" aria-labelledby="download-title">
+              <h3 id="download-title" class="visually-hidden">下载</h3>
+              <div class="download-controls">
+                <label class="field compact" for="platform-select">
+                  <span class="field-label">平台</span>
+                  <select id="platform-select">
+                    <option value="linux/amd64">linux/amd64</option>
+                    <option value="linux/arm64">linux/arm64</option>
+                    <option value="linux/arm/v7">linux/arm/v7</option>
+                    <option value="linux/arm/v6">linux/arm/v6</option>
+                    <option value="linux/386">linux/386</option>
+                    <option value="linux/ppc64le">linux/ppc64le</option>
+                    <option value="linux/s390x">linux/s390x</option>
+                    <option value="linux/riscv64">linux/riscv64</option>
+                  </select>
+                </label>
+                <div class="download-selected">
+                  <span class="field-label">当前选择</span>
+                  <strong id="selected-tag">未选择标签</strong>
+                  <small id="selected-tag-meta"></small>
+                </div>
+                <button id="download-btn" class="primary download-button" type="button" disabled>下载镜像 tar</button>
+              </div>
+              <p class="download-note">下载后运行 <code>docker load -i 文件.tar</code>；Podman 用 <code>podman load -i 文件.tar</code>。tar 里的层会按镜像配置校验 diffID。</p>
+            </section>
+
+            <section id="job-panel" class="job-panel" hidden aria-live="polite">
+              <div class="job-top">
+                <span id="job-status" class="job-status">准备中</span>
+                <span id="job-bytes" class="job-bytes"></span>
+              </div>
+              <div class="progress-track"><div id="job-progress" class="progress-fill"></div></div>
+              <div class="job-meta">
+                <span id="job-detail"></span>
+                <a id="job-download-link" href="#" hidden>手动下载</a>
+              </div>
+            </section>
+          </div>
+        </section>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <span>镜像码头 · 本机服务</span>
+      <span>拉取 → 校验 → 打包，不经过第三方转换。</span>
+    </footer>
+  </div>
+
+  <dialog id="settings-dialog" class="settings-dialog" aria-labelledby="settings-title">
+    <form id="settings-form" class="settings-form">
+      <header class="settings-head">
+        <div>
+          <h2 id="settings-title">网络代理</h2>
+          <p class="settings-sub">让服务通过本机或内网代理访问 Registry 和镜像层。</p>
+        </div>
+        <button type="button" class="icon-button" id="settings-close" aria-label="关闭设置">×</button>
+      </header>
+      <div class="settings-body">
+        <label class="settings-field" for="proxy-url">
+          <span>代理地址</span>
+          <input id="proxy-url" type="text" spellcheck="false" autocomplete="off" placeholder="http://127.0.0.1:7890">
+        </label>
+        <label class="settings-field" for="no-proxy">
+          <span>不走代理</span>
+          <input id="no-proxy" type="text" spellcheck="false" autocomplete="off" placeholder="localhost,127.0.0.1,.local">
+        </label>
+        <p class="settings-source" id="settings-source"></p>
+        <p class="settings-hint">支持 <code>http://</code>、<code>https://</code>、<code>socks5://</code>、<code>socks5h://</code>。代理地址可以带用户名和密码，例如 <code>http://user:pass@host:port</code>。localhost 和 127.0.0.1 默认直连。</p>
+        <div class="settings-actions">
+          <button type="button" class="ghost" id="test-proxy">测试连接</button>
+          <button type="submit" class="primary" id="save-settings">保存设置</button>
+        </div>
+        <p class="settings-status" id="settings-status" aria-live="polite"></p>
+        <p class="settings-hint">设置写入本机 <code>state/settings.json</code>（权限 600）。保存后立即生效；如果有下载任务正在进行，重启服务后生效。</p>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" hidden role="status"></div>
+  <script src="/static/app.js" defer></script>
+</body>
+</html>
